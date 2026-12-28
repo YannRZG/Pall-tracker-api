@@ -2,17 +2,26 @@ class ProfilesController < ApplicationController
   before_action :authenticate_user!
 
   def show
+    user = User.includes(company: :role).find(current_user.id)
+  
     render json: {
-      user: current_user.slice(:id, :first_name, :last_name, :email, :phone, :role, :company_id),
+      user: user.slice(
+        :id, :first_name, :last_name, :email, :phone,
+        :role, :company_id, :admin, :super_admin
+      ),
       company: {
-        id: current_user.company.id,
-        name: current_user.company.name
+        id: user.company.id,
+        name: user.company.name,
+        role: {
+          id: user.company.role.id,
+          name: user.company.role.name
+        }
       }
     }
-  end
+  end   
 
   def update
-    current_user.update!(user_params)
+    current_user.update!(profile_params)
 
     if current_user.admin? && params[:company]
       current_user.company.update!(

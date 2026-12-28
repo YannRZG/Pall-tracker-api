@@ -13,9 +13,10 @@ class UsersConnectionsController < ApplicationController
     render json: connections.as_json(
       include: {
         role: {},
-        requester: { only: [ :id, :name ] },
-        receiver: { only: [ :id, :name ] }
-      }
+        requester: { only: [ :id, :name ], methods: [] },
+        receiver: { only: [ :id, :name ], methods: [] }
+      },
+      methods: []
     )
   end
 

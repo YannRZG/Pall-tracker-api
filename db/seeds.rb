@@ -1,74 +1,79 @@
-puts "🧹 Suppression des anciennes données..."
+# ============================================================
+# CLEAN
+# ============================================================
+puts "🧹 Nettoyage des données..."
+
 PaletteRecord.destroy_all
-UserConnection.destroy_all
+PaletteRecordValidation.destroy_all
+DirectoryInvitation.destroy_all
+SignupRequest.destroy_all
 User.destroy_all
-Role.destroy_all
+CompanyDirectory.destroy_all
+DirectoryEntry.destroy_all
 Company.destroy_all
+Role.destroy_all
+
+puts "✅ Données nettoyées"
 
 # ============================================================
 # ROLES
 # ============================================================
 puts "🎭 Création des rôles..."
-roles = [
-  { name: "Shipper",   code: "shipper" },
-  { name: "Carrier",   code: "carrier" },
-  { name: "Recipient", code: "recipient" }
-].map { |attrs| Role.create!(attrs) }
-puts "✅ #{roles.count} rôles créés"
+
+shipper_role   = Role.create!(name: "Shipper",   code: "shipper")
+carrier_role   = Role.create!(name: "Carrier",   code: "carrier")
+recipient_role = Role.create!(name: "Recipient", code: "recipient")
+
+puts "✅ Rôles créés"
 
 # ============================================================
-# SUPER ADMIN
+# SUPER ADMIN (sans company)
 # ============================================================
-puts "👑 Création du super-admin..."
+puts "👑 Création du super admin..."
+
 User.create!(
-  email: ENV['ADMIN_EMAIL'] || "superadmin@example.com",
-  password: ENV['ADMIN_PASSWORD'] || "password123",
-  password_confirmation: ENV['ADMIN_PASSWORD'] || "password123",
-  first_name: "Super",
-  last_name: "Admin",
+  email: "superadmin@example.com",
+  password: "password123",
+  password_confirmation: "password123",
   super_admin: true,
-  admin: false,
-  company: nil
+  admin: false
 )
-puts "✅ Super-admin créé"
+
+puts "✅ Super admin créé"
 
 # ============================================================
-# COMPANIES APPROUVÉES
+# COMPANIES (3 par rôle)
 # ============================================================
-puts "🏢 Création des entreprises APPROUVÉES..."
-companies = 6.times.map do |i|
-  Company.create!(
-    name: "Company #{i + 1}",
-    street: "Street #{i + 1}",
-    zipcode: "1000#{i}",
-    country: "France",
-    role: roles.sample,
-    approved: true
-  )
-end
-puts "✅ #{companies.count} entreprises créées"
+puts "🏢 Création des companies..."
 
-# ============================================================
-# COMPANIES EN ATTENTE
-# ============================================================
-puts "⏳ Création des entreprises EN ATTENTE..."
-5.times do |i|
-  Company.create!(
-    name: "Pending Company #{i + 1}",
-    street: "Pending Street #{i + 1}",
-    zipcode: "9000#{i}",
-    country: "France",
-    role: roles.sample,
-    approved: false
-  )
+def create_companies(role, prefix)
+  3.times.map do |i|
+    Company.create!(
+      name: "#{prefix} Company #{i + 1}",
+      country: "France",
+      role: role,
+      approved: true
+    )
+  end
 end
 
+shippers   = create_companies(shipper_role, "Shipper")
+carriers   = create_companies(carrier_role, "Carrier")
+recipients = create_companies(recipient_role, "Recipient")
+
+all_companies = shippers + carriers + recipients
+
+puts "✅ Companies créées"
+
 # ============================================================
-# USERS (1 ADMIN + 1 USER PAR COMPANY)
+# USERS (1 admin + 1 user par company)
 # ============================================================
 puts "👤 Création des utilisateurs..."
-companies.each do |company|
-  User.create!(
+
+users_by_company = {}
+
+all_companies.each do |company|
+  admin = User.create!(
     email: "admin@#{company.name.parameterize}.com",
     password: "password123",
     password_confirmation: "password123",
@@ -76,86 +81,143 @@ companies.each do |company|
     company: company
   )
 
-  User.create!(
+  user = User.create!(
     email: "user@#{company.name.parameterize}.com",
     password: "password123",
     password_confirmation: "password123",
     admin: false,
     company: company
   )
+
+  users_by_company[company.id] = [ admin, user ]
 end
 
-# ============================================================
-# USER CONNECTIONS (COMPANY ↔ COMPANY)
-# ============================================================
-puts "🔗 Création des demandes de connexion..."
-connections = []
-
-companies.combination(2).each do |requester_company, receiver_company|
-  # chaque connexion doit avoir un rôle spécifié pour le receiver
-  role_for_receiver = roles.sample
-  connections << UserConnection.create!(
-    requester: requester_company,
-    receiver: receiver_company,
-    role: role_for_receiver,
-    status: :accepted
-  )
-end
-
-puts "✅ #{connections.count} connexions créées"
+puts "✅ Utilisateurs créés"
 
 # ============================================================
-# PALETTE RECORDS (LIÉES AUX CONNEXIONS)
+# RÉPERTOIRES
 # ============================================================
-puts "📦 Création des PaletteRecords..."
-comments = [ "RAS", "Livraison OK", "Problème signalé" ]
-transport_codes = Set.new
+puts "📂 Création des répertoires..."
 
-def unique_transport(existing)
-  loop do
-    code = "TR-#{rand(1000..9999)}"
-    return code unless existing.include?(code)
-  end
-end
+all_companies.each do |company|
+  directory = CompanyDirectory.create!(company: company)
 
-connections.each do |connection|
-  # On prend un user aléatoire de chaque company pour représenter le rôle
-  shipper_user   = connection.requester.users.sample
-  carrier_user   = connection.receiver.users.sample
-  recipient_user = connection.receiver.users.sample
-
-  3.times do
-    code = unique_transport(transport_codes)
-    transport_codes << code
-
-    PaletteRecord.create!(
-      user: shipper_user,
-      user_connection: connection,
-      company: connection.requester, # la company qui "possède" la palette
-
-      shipper: shipper_user,
-      carrier: carrier_user,
-      recipient: recipient_user,
-
-      week: rand(1..52),
-      date: Date.today - rand(1..30).days,
-      transport: code,
-      loading_point: connection.requester.name,
-      delivery_point: connection.receiver.name,
-      loaded: rand(10..30),
-      delivered: rand(10..30),
-      rendered: rand(0..10),
-      returned: rand(0..5),
-      due: 0,
-      comment: comments.sample
+  # Chaque company liste toutes les autres companies dans son répertoire
+  (all_companies - [ company ]).each do |target|
+    DirectoryEntry.create!(
+      company_directory: directory,
+      target_company: target,
+      role: target.role
     )
   end
 end
 
+# Garantir au moins un shipper, carrier et recipient dans chaque directory
+all_companies.each do |company|
+  directory = company.company_directory
+  %w[shipper carrier recipient].each do |role_code|
+    next if directory.target_companies.any? { |c| c.role.code == role_code }
+    target = all_companies.find { |c| c.role.code == role_code && c != company }
+    DirectoryEntry.create!(company_directory: directory, target_company: target, role: target.role) if target
+  end
+end
 
-puts "🎉 Seeds générées avec succès !"
-puts "👉 Companies : #{Company.count}"
-puts "👉 Users : #{User.count}"
-puts "👉 Roles : #{Role.count}"
-puts "👉 Connections : #{UserConnection.count}"
-puts "👉 Palettes : #{PaletteRecord.count}"
+puts "✅ Répertoires créés"
+
+# ============================================================
+# INVITATIONS DIRECTORY
+# ============================================================
+puts "✉️ Création des invitations Directory..."
+
+all_companies.each_with_index do |company, index|
+  # On prend l'admin de la company
+  sender = users_by_company[company.id].first
+
+  # On sélectionne 3 targets différentes pour envoyer des invitations
+  targets = (all_companies - [company]).sample(3)
+
+  # Chaque invitation aura un status différent : pending, accepted, rejected
+  statuses = %w[pending accepted rejected]
+
+  targets.each_with_index do |target_company, i|
+    invite = DirectoryInvitation.create!(
+      company: company,
+      email: users_by_company[target_company.id].first.email, # email du user cible
+      role: target_company.role,
+      status: statuses[i % statuses.length], # cycle pending -> accepted -> rejected
+      token: SecureRandom.hex(20)
+    )
+
+    # Si l'invitation est acceptée, créer l'entrée dans le répertoire seulement si elle n'existe pas
+    if invite.status == "accepted"
+      DirectoryEntry.find_or_create_by!(
+        company_directory: company.company_directory,
+        target_company: target_company
+      ) do |entry|
+        entry.role = target_company.role
+      end
+    end
+
+    puts "Invitation #{invite.status} de #{company.name} vers #{target_company.name} (#{invite.email})"
+  end
+end
+
+puts "✅ Invitations créées avec différents statuts"
+
+
+# ============================================================
+# PALETTE RECORDS
+# ============================================================
+puts "📦 Création des PaletteRecords avec validations..."
+
+def create_palette_record(creator, users_by_company, date_offset)
+  directory = creator.company_directory
+
+  shipper_entry   = directory.directory_entries.find { |e| e.target_company.role.code == "shipper" }
+  carrier_entry   = directory.directory_entries.find { |e| e.target_company.role.code == "carrier" }
+  recipient_entry = directory.directory_entries.find { |e| e.target_company.role.code == "recipient" }
+
+  raise "Pas de DirectoryEntry pour shipper dans #{creator.name}" unless shipper_entry
+  raise "Pas de DirectoryEntry pour carrier dans #{creator.name}" unless carrier_entry
+  raise "Pas de DirectoryEntry pour recipient dans #{creator.name}" unless recipient_entry
+
+  record = PaletteRecord.create!(
+    user: creator.users.first,
+    creator_company: creator,
+    shipper_id: shipper_entry.target_company.id,
+    carrier_id: carrier_entry.target_company.id,
+    recipient_id: recipient_entry.target_company.id,
+    shipper_entry: shipper_entry,
+    carrier_entry: carrier_entry,
+    recipient_entry: recipient_entry,
+    week: (Date.today - date_offset.days).cweek,
+    date: Date.today - date_offset.days,
+    transport: "TR-#{SecureRandom.hex(3).upcase}",
+    loaded: rand(20..40),
+    rendered: rand(15..40),
+    delivered: rand(20..40),
+    returned: rand(15..40),
+    comment: "Seed automatique",
+    status: "draft"
+  )
+
+  [ shipper_entry.target_company, carrier_entry.target_company, recipient_entry.target_company ].each do |company|
+    PaletteRecordValidation.create!(
+      palette_record: record,
+      company: company,
+      user: users_by_company[company.id].first,
+      role_id: company.role.id,
+      validated_at: Time.current
+    )
+  end
+
+  record
+end
+
+# ⚠️ Appel de la méthode pour créer les records
+all_companies.each_with_index do |company, index|
+  create_palette_record(company, users_by_company, index + 1)
+end
+
+puts "✅ PaletteRecords créés avec validations"
+puts "✅ Seed terminé"

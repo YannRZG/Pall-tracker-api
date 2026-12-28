@@ -5,6 +5,10 @@ class CreatePaletteRecords < ActiveRecord::Migration[8.0]
       t.references :shipper, null: false
       t.references :carrier, null: false
       t.references :recipient, null: false
+      t.bigint :shipper_entry_id
+      t.bigint :carrier_entry_id
+      t.bigint :recipient_entry_id
+      t.references :company
       t.integer :week
       t.datetime :date
       t.string :transport
@@ -14,7 +18,6 @@ class CreatePaletteRecords < ActiveRecord::Migration[8.0]
       t.integer :rendered
       t.integer :delivered
       t.integer :returned
-      t.integer :due
       t.string :comment
 
       t.timestamps

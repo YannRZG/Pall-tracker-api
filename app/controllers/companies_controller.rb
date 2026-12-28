@@ -5,49 +5,65 @@ class CompaniesController < ApplicationController
 
   # GET /companies/:id/dashboard
   def dashboard
-    # Récupération des palettes selon le rôle
-    records = case current_user.role
-    when "shipper"
-                PaletteRecord.where(shipper: current_user)
-    when "carrier"
-                PaletteRecord.where(carrier: current_user)
-    when "recipient"
-                PaletteRecord.where(recipient: current_user)
-    when "admin"
-                PaletteRecord.where(company: @company)
-    else
-                PaletteRecord.none
+    company_id = @company.id
+
+    # On récupère tous les records où cette company est impliquée
+    records = PaletteRecord
+                .where("shipper_id = :cid OR carrier_id = :cid OR recipient_id = :cid", cid: company_id)
+                .includes(:shipper, :carrier, :recipient, :palette_record_validations)
+                .order(week: :desc)
+
+    # Calcul des KPI pour cette company seulement
+    loading_debt_total = records.sum do |r|
+      if r.shipper_id == company_id
+        r.loading_debt.to_i
+      elsif r.carrier_id == company_id
+        r.loaded.to_i - r.rendered.to_i
+      else
+        0
+      end
     end
 
-    # Filtrage par company si ce n'est pas un super admin
-    records = records.where(company: @company) unless current_user.super_admin?
+    delivery_debt_total = records.sum do |r|
+      if r.carrier_id == company_id
+        r.returned.to_i - r.delivered.to_i
+      elsif r.recipient_id == company_id
+        r.delivery_debt.to_i
+      else
+        0
+      end
+    end
 
-    # Préchargement des associations
-    records = records.includes(:shipper, :carrier, :recipient).order(week: :desc)
+    total_debt = loading_debt_total + delivery_debt_total
 
-    # Calcul des stats
-    stats = {
-      loading_debt: records.sum(&:loading_debt),
-      delivery_debt: records.sum(&:delivery_debt),
-      total_debt: records.sum { |r| r.loading_debt.to_f + r.delivery_debt.to_f },
-      transports_count: records.count
-    }
-
-    # Récupération des utilisateurs de la company
-    users = @company.users.select(:id, :email, :role)
-
-    # Réponse JSON complète
     render json: {
-      company: { id: @company.id, name: @company.name, role: @company.role&.name },
-      stats: stats,
-      users: users,              # <-- ici les users
-      records: records.as_json(
-        methods: [ :loading_debt, :delivery_debt ],
-        only: [ :id, :date, :transport, :loading_point, :delivery_point ]
-      )
+      company: {
+        id: @company.id,
+        name: @company.name,
+        role: @company.role&.name,
+        users: @company.users
+      },
+      stats: {
+        loading_debt: loading_debt_total,
+        delivery_debt: delivery_debt_total,
+        total_debt: total_debt,
+        transports_count: records.count
+      },
+      records: records.map do |r|
+        r.as_json(
+          only: [ :id, :week, :date, :transport, :loaded, :rendered, :delivered, :returned, :comment ],
+          include: {
+            shipper:   { only: [ :id, :name, :role ] },
+            carrier:   { only: [ :id, :name, :role ] },
+            recipient: { only: [ :id, :name, :role ] }
+          }
+        ).merge(
+          loading_debt: r.loading_debt,
+          delivery_debt: r.delivery_debt,
+          validations: r.palette_record_validations.map { |v| { role: v.role, validated_at: v.validated_at } }
+        )
+      end
     }
-  rescue => e
-    render json: { error: e.message }, status: 500
   end
 
 
@@ -58,8 +74,9 @@ class CompaniesController < ApplicationController
   end
 
   def ensure_company_access
-    return if current_user.super_admin?
-    return if current_user.company_id == @company.id
+    # 🔒 Sécurité : l'utilisateur ne peut accéder qu'à sa company ou si admin
+    return if current_user.admin?
+    return if @company.users.exists?(id: current_user.id)
 
     render json: { error: "Accès interdit à cette entreprise" }, status: :forbidden
   end

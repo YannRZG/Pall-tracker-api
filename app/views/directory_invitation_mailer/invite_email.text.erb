@@ -1,0 +1,10 @@
+Bonjour,
+
+Vous avez reçu une invitation pour rejoindre le répertoire de <%= @sender_company.name %> en tant que <%= @role_name %>.
+
+Acceptez l’invitation via le lien : <%= accept_invitation_url(@invitation.token) %>
+
+Si vous ne souhaitez pas accepter, vous pouvez ignorer ce mail.
+
+Merci,
+L'équipe PallTracker

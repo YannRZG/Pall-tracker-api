@@ -1,159 +1,122 @@
 class DebtDashboardService
   def initialize(user)
     @user = user
+    @company = user.company
+    @role_code = @company.role&.code
   end
 
   def call
-    role_code = @user.company.role&.code
-
-    case role_code
-    when "shipper"
-      debt_for_shipper
-    when "carrier"
-      debt_for_carrier
-    when "recipient"
-      debt_for_recipient
-    when "admin"
-      debt_for_admin
-    else
-      { owed_by_me: [], owed_to_me: [] }
+    case @role_code
+    when "shipper"   then debt_for_shipper
+    when "carrier"   then debt_for_carrier
+    when "recipient" then debt_for_recipient
+    when "admin"     then debt_for_admin
+    else { owed_by_me: [], owed_to_me: [] }
     end
   end
 
   private
 
   # ----------------------
-  # Admin → voir toutes les dettes de la company
+  # Calcul générique pour regrouper les dettes
   # ----------------------
-  def debt_for_admin
-    records = PaletteRecord.where(company: @user.company)
-                           .includes(:shipper, :carrier, :recipient)
+  def compute_debts(records, rules)
+    owed_by_me = Hash.new { |h, k| h[k] = { company_id: nil, company_name: nil, debt_type: nil, total_debt: 0, transports_count: 0 } }
+    owed_to_me = Hash.new { |h, k| h[k] = { company_id: nil, company_name: nil, debt_type: nil, total_debt: 0, transports_count: 0 } }
 
-    # Regrouper par company des autres utilisateurs
-    owed_by_me = {} # Ce que l’entreprise doit
-    owed_to_me = {} # Ce qui est dû à l’entreprise
-
-    # Pour chaque record, calculer les dettes
     records.each do |r|
-      # Shipper → Carrier
-      if r.shipper && r.carrier
-        owed_to_me[r.carrier.company] ||= []
-        owed_to_me[r.carrier.company] << r
-      end
+      rules.each do |rule|
+        company = r.send(rule[:company_method])
+        next unless company
 
-      # Carrier → Recipient
-      if r.carrier && r.recipient
-        owed_to_me[r.recipient.company] ||= []
-        owed_to_me[r.recipient.company] << r
+        key = [company.id, rule[:debt_type]]
+        amount = rule[:amount_proc].call(r)
+        next if amount.zero?
+
+        target = rule[:owed_by_me] ? owed_by_me : owed_to_me
+
+        target[key][:company_id] = company.id
+        target[key][:company_name] = company.name
+        target[key][:debt_type] = rule[:debt_type]
+        target[key][:total_debt] += amount
+        target[key][:transports_count] += 1
       end
     end
 
-    # Transformer les hashes en tableaux comme pour les autres rôles
-    owed_by_me_array = [] # Tu peux le calculer si tu veux les dettes que l'entreprise doit
-    owed_to_me_array = owed_to_me.map do |company, recs|
-      {
-        id: company.id,
-        name: company.name,
-        loading_debt: recs.sum(&:loading_debt),
-        delivery_debt: recs.sum(&:delivery_debt),
-        total_debt: recs.sum { |r| r.loading_debt + r.delivery_debt },
-        transports_count: recs.count
-      }
-    end
-
-    { owed_by_me: owed_by_me_array, owed_to_me: owed_to_me_array }
+    { owed_by_me: owed_by_me.values, owed_to_me: owed_to_me.values }
   end
 
   # ----------------------
-  # Shipper → dettes par Carrier
+  # Shipper
   # ----------------------
   def debt_for_shipper
-    records = PaletteRecord.for_shipper(@user).includes(carrier: :company)
+    records = PaletteRecord.for_shipper(@user)
 
-    # Supprimer les records sans carrier ou sans company
-    records = records.select { |r| r.carrier&.company }
-
-    companies = records.group_by { |r| r.carrier.company }.map do |company, recs|
+    rules = [
       {
-        id: company.id,
-        name: company.name,
-        loading_debt: recs.sum(&:loading_debt),
-        delivery_debt: recs.sum(&:delivery_debt),
-        total_debt: recs.sum { |r| r.loading_debt + r.delivery_debt },
-        transports_count: recs.count
+        company_method: :carrier,
+        debt_type: :loading_debt,
+        owed_to_me: true,
+        amount_proc: ->(r) { r.loaded > r.rendered ? r.loaded - r.rendered : 0 }
+      },
+      {
+        company_method: :carrier,
+        debt_type: :loading_debt,
+        owed_by_me: false,
+        amount_proc: ->(r) { r.loaded < r.rendered ? r.rendered - r.loaded : 0 }
       }
-    end
+    ]
 
-    { owed_by_me: [], owed_to_me: companies }
+    compute_debts(records, rules)
   end
 
   # ----------------------
-  # Carrier → dettes aux shippers / dettes des recipients
+  # Carrier
   # ----------------------
   def debt_for_carrier
-    # Ce que le carrier doit → dettes aux shippers
-    owed_by_me_records = PaletteRecord.for_carrier(@user).includes(shipper: :company)
-    owed_by_me_records = owed_by_me_records.select { |r| r.shipper&.company }
-    owed_by_me = owed_by_me_records.group_by { |r| r.shipper.company }.map do |company, recs|
-      {
-        id: company.id,
-        name: company.name,
-        loading_debt: recs.sum(&:loading_debt),
-        delivery_debt: recs.sum(&:delivery_debt),
-        total_debt: recs.sum { |r| r.loading_debt + r.delivery_debt },
-        transports_count: recs.count
-      }
-    end
+    records = PaletteRecord.for_carrier(@user)
 
-    # Ce qui lui est dû → dettes des recipients
-    owed_to_me_records = PaletteRecord.for_carrier(@user).includes(recipient: :company)
-    owed_to_me_records = owed_to_me_records.select { |r| r.recipient&.company }
-    owed_to_me = owed_to_me_records.group_by { |r| r.recipient.company }.map do |company, recs|
-      {
-        id: company.id,
-        name: company.name,
-        loading_debt: recs.sum(&:loading_debt),
-        delivery_debt: recs.sum(&:delivery_debt),
-        total_debt: recs.sum { |r| r.loading_debt + r.delivery_debt },
-        transports_count: recs.count
-      }
-    end
+    rules = [
+      # Chargement
+      { company_method: :shipper, debt_type: :loading_debt, owed_by_me: true,  amount_proc: ->(r) { r.loaded > r.rendered ? r.loaded - r.rendered : 0 } },
+      { company_method: :shipper, debt_type: :loading_debt, owed_by_me: false, amount_proc: ->(r) { r.loaded < r.rendered ? r.rendered - r.loaded : 0 } },
+      # Livraison
+      { company_method: :recipient, debt_type: :delivery_debt, owed_by_me: true,  amount_proc: ->(r) { r.returned > r.delivered ? r.returned - r.delivered : 0 } },
+      { company_method: :recipient, debt_type: :delivery_debt, owed_by_me: false, amount_proc: ->(r) { r.returned < r.delivered ? r.delivered - r.returned : 0 } }
+    ]
 
-    { owed_by_me: owed_by_me, owed_to_me: owed_to_me }
+    compute_debts(records, rules)
   end
 
   # ----------------------
-  # Recipient → dettes aux shippers / dettes des carriers
+  # Recipient
   # ----------------------
   def debt_for_recipient
-    # Ce que le recipient doit → dettes aux shippers
-    owed_by_me_records = PaletteRecord.for_recipient(@user).includes(shipper: :company)
-    owed_by_me_records = owed_by_me_records.select { |r| r.shipper&.company }
-    owed_by_me = owed_by_me_records.group_by { |r| r.shipper.company }.map do |company, recs|
-      {
-        id: company.id,
-        name: company.name,
-        loading_debt: recs.sum(&:loading_debt),
-        delivery_debt: recs.sum(&:delivery_debt),
-        total_debt: recs.sum { |r| r.loading_debt + r.delivery_debt },
-        transports_count: recs.count
-      }
-    end
+    records = PaletteRecord.for_recipient(@user)
 
-    # Ce qui lui est dû → dettes des carriers
-    owed_to_me_records = PaletteRecord.for_recipient(@user).includes(carrier: :company)
-    owed_to_me_records = owed_to_me_records.select { |r| r.carrier&.company }
-    owed_to_me = owed_to_me_records.group_by { |r| r.carrier.company }.map do |company, recs|
-      {
-        id: company.id,
-        name: company.name,
-        loading_debt: recs.sum(&:loading_debt),
-        delivery_debt: recs.sum(&:delivery_debt),
-        total_debt: recs.sum { |r| r.loading_debt + r.delivery_debt },
-        transports_count: recs.count
-      }
-    end
+    rules = [
+      { company_method: :carrier, debt_type: :delivery_debt, owed_by_me: true,  amount_proc: ->(r) { r.returned < r.delivered ? r.delivered - r.returned : 0 } },
+      { company_method: :carrier, debt_type: :delivery_debt, owed_by_me: false, amount_proc: ->(r) { r.returned > r.delivered ? r.returned - r.delivered : 0 } }
+    ]
 
-    { owed_by_me: owed_by_me, owed_to_me: owed_to_me }
+    compute_debts(records, rules)
+  end
+
+  # ----------------------
+  # Admin
+  # ----------------------
+  def debt_for_admin
+    records = PaletteRecord.where(company: @company)
+
+    rules = [
+      # Chargement
+      { company_method: :carrier, debt_type: :loading_debt, owed_by_me: true,  amount_proc: ->(r) { r.loaded > r.rendered ? r.loaded - r.rendered : 0 } },
+      { company_method: :carrier, debt_type: :loading_debt, owed_by_me: false, amount_proc: ->(r) { r.loaded < r.rendered ? r.rendered - r.loaded : 0 } },
+      # Livraison
+      { company_method: :recipient, debt_type: :delivery_debt, owed_by_me: true,  amount_proc: ->(r) { r.returned > r.delivered ? r.returned - r.delivered : 0 } },
+      { company_method: :recipient, debt_type: :delivery_debt, owed_by_me: false, amount_proc: ->(r) { r.returned < r.delivered ? r.delivered - r.returned : 0 } }
+    ]
+
+    compute_debts(records, rules)
   end
 end
