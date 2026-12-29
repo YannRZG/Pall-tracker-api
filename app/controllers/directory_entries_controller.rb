@@ -7,10 +7,10 @@ class DirectoryEntriesController < ApplicationController
     render json: @directory.directory_entries.as_json(
       include: {
         target_company: {
-          only: [:id, :name],
-          include: { role: { only: [:id, :code] } }
+          only: [ :id, :name ],
+          include: { role: { only: [ :id, :code ] } }
         },
-        role: { only: [:id, :code] }
+        role: { only: [ :id, :code ] }
       }
     )
   end

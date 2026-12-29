@@ -3,7 +3,7 @@ class ProfilesController < ApplicationController
 
   def show
     user = User.includes(company: :role).find(current_user.id)
-  
+
     render json: {
       user: user.slice(
         :id, :first_name, :last_name, :email, :phone,
@@ -18,7 +18,7 @@ class ProfilesController < ApplicationController
         }
       }
     }
-  end   
+  end
 
   def update
     current_user.update!(profile_params)

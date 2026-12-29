@@ -29,7 +29,7 @@ class DebtDashboardService
         company = r.send(rule[:company_method])
         next unless company
 
-        key = [company.id, rule[:debt_type]]
+        key = [ company.id, rule[:debt_type] ]
         amount = rule[:amount_proc].call(r)
         next if amount.zero?
 

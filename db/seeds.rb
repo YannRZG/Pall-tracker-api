@@ -134,7 +134,7 @@ all_companies.each_with_index do |company, index|
   sender = users_by_company[company.id].first
 
   # On sélectionne 3 targets différentes pour envoyer des invitations
-  targets = (all_companies - [company]).sample(3)
+  targets = (all_companies - [ company ]).sample(3)
 
   # Chaque invitation aura un status différent : pending, accepted, rejected
   statuses = %w[pending accepted rejected]

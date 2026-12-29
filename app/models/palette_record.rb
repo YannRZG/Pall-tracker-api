@@ -55,7 +55,7 @@ class PaletteRecord < ApplicationRecord
   # Validation / verrouillage
   # ----------------------
   def all_roles_validated?
-    [shipper, carrier, recipient].compact.all? do |company|
+    [ shipper, carrier, recipient ].compact.all? do |company|
       palette_record_validations.where(company: company).where.not(validated_at: nil).exists?
     end
   end
@@ -94,7 +94,7 @@ class PaletteRecord < ApplicationRecord
   # Vérifie que les acteurs sont bien dans le répertoire de l’entreprise créatrice
   def actors_in_directory
     directory = creator_company.company_directory
-    [shipper&.id, carrier&.id, recipient&.id].compact.each do |company_id|
+    [ shipper&.id, carrier&.id, recipient&.id ].compact.each do |company_id|
       unless directory.target_companies.pluck(:id).include?(company_id)
         errors.add(:base, "Un acteur n'est pas dans le répertoire de #{creator_company.name}")
       end

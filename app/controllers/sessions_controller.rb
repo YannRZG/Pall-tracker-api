@@ -17,39 +17,38 @@ class SessionsController < ApplicationController
 
     render json: {
       user: user_with_company.as_json(
-        only: [:id, :email, :role, :company_id],
+        only: [ :id, :email, :role, :company_id ],
         include: {
           company: {
-            only: [:id, :name],
+            only: [ :id, :name ],
             include: {
               role: {
-                only: [:id, :name]
+                only: [ :id, :name ]
               }
             }
           }
         }
       )
     }
-    
   end
 
   def show
     user = User.includes(company: :role).find(current_user.id)
-  
+
     render json: {
       user: user.as_json(
-        only: [:id, :email, :role, :company_id, :admin, :super_admin],
+        only: [ :id, :email, :role, :company_id, :admin, :super_admin ],
         include: {
           company: {
-            only: [:id, :name],
+            only: [ :id, :name ],
             include: {
-              role: { only: [:id, :name] }
+              role: { only: [ :id, :name ] }
             }
           }
         }
       )
     }
-  end  
+  end
 
   def destroy
     reset_session
